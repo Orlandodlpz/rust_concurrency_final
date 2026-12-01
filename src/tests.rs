@@ -309,3 +309,44 @@ fn compare_solution_with_baseline() {
         100.0 * (baseline - candidate) / baseline
     );
 }
+
+// ---------------------------------------------------------------------------
+// Our regression tests (added below the client's tests).
+// ---------------------------------------------------------------------------
+
+/// Most jobs that were executing at the same moment, from each job's start and
+/// finish times. At equal times a finish (-1) sorts before a start (+1), so a
+/// worker running two jobs back to back does not count as an overlap.
+fn peak_concurrent_jobs(report: &RunReport) -> usize {
+    let mut events: Vec<(Duration, i32)> = Vec::new();
+    for record in &report.tasks {
+        events.push((record.start, 1));
+        events.push((record.finish, -1));
+    }
+    events.sort();
+    let mut running = 0;
+    let mut peak = 0;
+    for (_, change) in events {
+        running += change;
+        peak = peak.max(running);
+    }
+    peak as usize
+}
+
+/// Stage 1 Only 1 worker seems to be running: 8 jobs of cost 10 fit together (8 slots, 80 of 100
+/// budget), so the policy never has to wait. With 8 workers running in
+/// parallel, at least two of these 100 ms jobs must overlap in time.
+#[test]
+fn workers_run_jobs_in_parallel() {
+    let mut jobs = tasks(NUM_WORKERS as u32, 10);
+    for job in &mut jobs {
+        job.duration_ms = 100;
+    }
+    let result = run_tasks(jobs, Duration::ZERO);
+    assert_eq!(result.counters.completed, NUM_WORKERS);
+    let peak = peak_concurrent_jobs(&result);
+    assert!(
+        peak >= 2,
+        "at most {peak} job(s) ran at the same time, so the workers are not running in parallel"
+    );
+}
