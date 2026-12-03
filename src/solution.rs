@@ -72,15 +72,27 @@ impl Solution {
         e && (z || d)
     }
 
-    // every worker grabs the next job and runs it. while let is shorter than a loop
-    // and the lock is only held for like a nanosecond while it grabs the job
+    // Every worker takes the next job from the shared channel and runs it.
+    // The channel lock must be released before the job runs. In the old
+    // `while let Ok(x) = rx.lock().unwrap().recv()`, the MutexGuard was a
+    // temporary in the `while let` condition, so it lived until the end of the
+    // loop body and each worker held the lock for its whole job (only one job
+    // could run at a time). The block below drops the guard at its closing
+    // brace, so the lock is held only while receiving.
     pub(crate) fn run_worker(
         w: usize,
         rx: Arc<Mutex<mpsc::Receiver<WaitingTask>>>,
         p: Arc<Pool>,
     ) -> Vec<TaskRecord> {
         let mut v = Vec::new();
-        while let Ok(x) = rx.lock().unwrap().recv() {
+        loop {
+            let next = {
+                let channel = rx.lock().unwrap();
+                channel.recv()
+            }; // guard dropped here: the lock is released before the job runs
+            let Ok(x) = next else {
+                break; // manager dropped the sender: no more jobs
+            };
             let t = x.task;
             let a = p.start_task(w, &t);
             t.run();

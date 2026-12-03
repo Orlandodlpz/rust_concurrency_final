@@ -30,27 +30,26 @@ This is the limits and guarantees of the task manager:
 - Jobs are dispatched exactly once.
 - Reserved slots <= 8
 
-There is also some problems like workers are not running in parallel, the budget exceeds the 100 limit, and the jobs stop running on quiet pause. There is also another problem that I detected by running solution and baseline runs and the solution run ends up being tied with the baseline, so I will have to check that out to optimize it.
+some identified problems are: workers are not running in parallel, the budget exceeds the 100 limit, and the jobs stop running on quiet pause. There is also another problem that I detected by running solution and baseline runs and the solution run ends up being tied with the baseline, so I will have to check that out to optimize it.
 
 
 ## 2. Engagement {Attempt, Consultation, Implementation}
 
 ### 2.1 Only 1 Worker Seems To Run
 
-**What I noticed:**
 The team is saying that the mechanism feels like it only has 1 worker being used instead of all 8 worker threads. The first thing I did once I got a good grasp of the Job Manager system is to do a full run of the 1000 jobs and in total it took about 207 sec which is around 200ms per job. I also noticed during the run that the process used 100% of one CPU core.
 
-**What I expect:**
 If we want a closer to look to how much time it would reduce to have all 8 threads running in mathematical terms would be 207/8 = 25.875 | 207 (-) 25.875 = 181.125 seconds saved by dividing the work between 8 worker threads. 
 
-**Where is the problem exactly?**
 I think that the problem is located in the the jobs not being distributed to the other threads (Hypothesis 1). There must be something that is stopping the jobs being distributed. it probably has something to do with the "first come, first served" model that the Junior Dev worked on. If its not that then maybe the threads were not created (Hypothesis 2) and the job manager did not had a direction to go to more than the 1 standard thread.
 
 #### 2.1.1 Analyze the starting CSVs
 **Attempt:**
+
 As the first experiment to discover more about the problem I went back to the starting CSV to look at how many "worker_id"s appear during the timing csv sheet to be able to know how much workers are being utilized right now
 
 **Consultation:**
+
 | Run | Workers that ran jobs | Most jobs running at once | Slots reserved (max) | Dispatched but not started (max) | Total job time | Makespan |
 | --- | --- | --- | --- | --- | --- | --- |
 | Baseline | 3 of 8 | 1 | 8 | 7 | 206.876 s | 206.884 s |
@@ -59,23 +58,101 @@ As the first experiment to discover more about the problem I went back to the st
 I noticed that the Baseline and Solution runs that I had made had from 2-3 workers during their Job Management. This completely ruled out my Hypothesis 2 which was that the threads were not being created. It as well rejected my first hypothesis of the problem coming from the first come first serve method from the Junior Dev. As we can see in the table both runs have 7 dispatched but not started jobs. With this we get to know that the problem is oriented to a "Why are the jobs being ran one at a time and not in parallel?"
 
 **Implementation:**
+
 *There was no implementation only analysis*
 
 #### 2.1.2 Failing Test
 The objective has changed from trying to identify if threads were being created to proving that the workers run jobs one at a time.
 
 **Attempt:**
+
 I tried to do a test that would prove that workers run jobs one at a time. "workers_run_jobs_in_parallel" in src/tests.rs. The tests consisted of:
 
-- 8 jobs, each consting 10 and lasting 100ms, all arriving at time zero which is when the program starts.
+- 8 jobs, each costing 10 and lasting 100ms, all arriving at time zero which is when the program starts.
 - making a test that FCFS cannot block with 8 jobs × cost of 10 = 80 fits the budget of 100, and 8 jobs fill exactly 8 slots.
 - Helper function, "peak_concurrent_jobs" which walks through every job's start and ginish times and counts the maximum amount of jobs running at the same moment.
 - The test asserts that at least 2 jobs overlap. This way whenever we fix the problem the test should pass as 2 jobs run at the same time.
 
-I decided to go for overlap check instead of speed check which could have been anothber option since timing can sometimes fail when cargo test runs other heavy tests at the same time.
+I decided to go for overlap check instead of speed check since timing can sometimes fail when cargo test runs other heavy tests at the same time.
 
 **Consultation:**
-I ran the test 3 times and it failed in all 3 of them with "at most 1 job(s) ran at the same time". each run took about 0.80s which is 8 (jobs) x 100ms. This means that if the jobs would be able to process in parallel it would have take 0.10s. This setup confirms that the policy (First Come, First Serve) can't block anything so the problem has to do with how the workers run jobs.
+
+I ran the test 3 times and it failed in all 3 of them with "at most 1 job(s) ran at the same time". each run took about 0.80s which is 8 (jobs) x 100ms. This means that if the jobs would be able to process in parallel it would have take 0.10s. This setup confirms that the policy (First Come, First Serve) can't block anything so the problem has to do with how the workers take turns to run jobs.
 
 **Implementation:**
-Only the test was added to src/tests.rs with commit "Add test showing workers run jobs one at a time"
+
+Only the test was added to src/tests.rs to check for amount of jobs ran one at a time. commit 4b1b062
+#### 2.1.3 Why The Workers Take Turns
+With "Failing Test" now I know that the problem has to be related to how workers process jobs. 
+
+**Attempt:** 
+
+Threads/workers typically use locks to organize between jobs. I looked at solution.rs and the lock on the workers was inside the while let condition where we put the params. I would expect the lock to be held for the first pass of the loop (first job). It could also be about the way that workers get jobs and work at them.
+
+**Consultation:**
+
+To check my solution.rs lines Claude wrote a standalone Rust program to figure out if the lock is free while the loop body runs and jobs are processed. 
+
+The little program that Claude made to check the lock is the following:
+
+```
+// solution.rs script with .lock inside condition
+while let Ok(job) = rx.lock().unwrap().recv() {
+    let free = rx.try_lock().is_ok(); // is the lock free while the job runs?
+    println!("job {job}: lock free? {free}");
+}
+
+// a script with the lock in its own statement
+loop {
+    let next = rx2.lock().unwrap().recv(); // guard dropped at the end of this statement
+    let Ok(job) = next else { break };
+    let free = rx2.try_lock().is_ok();
+    println!("job {job}: lock free? {free}");
+}
+```
+
+The results that I got were that: the lock pertaining to the original solution/lines was still locked when a job was running which is restricting other jobs to process with other workers. In the code that has the .lock() in its own statement inside the loop; the lock was free whenever jobs were running. tried it with 2 different jobs. 
+
+- `Solution.rs` original lock in the condition:
+    - Job 1: The lock was free? false
+    - Job 2: The lock was free? false
+- lock in its own statement first:
+    - Job 1: The lock was free? true
+    - Job 2: The lock was free? true
+
+This little program proved that the lock is still being held while the job runs when running the original code portion in `solution.rs`. This proved that my original theory of the lock being held until the 1st iteration is wrong. 
+
+What is the cause of this? A `MutexGuard` that is returned when the lock() function is called. This guard holds the lock and every other thread/workers from calling their own lock by making them wait until the lock in the first call is free. When a guard is dropped the lock is automatically released, this happens in every iteration of the lock() call when it is in its own statement. 
+
+Apparently this type of situation: tying a resource (lock) to a value's lifetime (MutexGuard) is called RAII which stands for "Resource Acquisition Is Initialization".
+
+Now to why this problem happens in solution.rs. This is because the guard on (previous) line 83 is a temporary value; the guard is never stored in a variable and Rust deliberately drops temp values when the loop gets to the end of the temp scope which is what happens during the solution.rs loop -->
+
+```
+while let Ok(x) = rx.lock().unwrap().recv() {
+            let t = x.task;
+            let a = p.start_task(w, &t);
+            t.run();
+            let b = p.finish_task(w, &t);
+            ...
+        }
+```
+During the `while let` condition, the temp scope is the body of the loop and Rust treats the while let condition as a loop wrapping a `match` and a match only keeps the condition's temp values until the match finishes keeping the lock "locked".
+
+So the worker basically held the key for the entire job while the other 7 were waiting for their turn to take on a job.
+
+*What is a `match`? A match checks a value against a list of patterns and runs the code for the first pattern that fits.*
+
+**Implementation**
+
+The plan to implement this fix is to repalce while let with a normal loop that receives the job from inside the code block this way the `MutexGuard` is stored in a variable inside the code block and it is dropped at the end of the block. Simple terms: the lock is released before a job runs so other workers can take jobs.
+
+I will after re-run the test `workers_run_jobs_in_parallel` 3 times to verify that each worker is working as intended, do a full run, and a full suite run to check for any new problems that may have arise from solving this one.
+
+What were the results? 
+- the test `workers_run_jobs_in_parallel` passed all 3 out of 3 tests with 100ms per 8-job cycle (was 800ms and failed all tests), that's 8 jobs getting done in 1.
+- All 8 workers ran between 114-132 jobs each, 8 jobs running at the same time (1:1 | worker:job) and CPU performance at 581% (it was 100%)
+- Full run metrics: 207s of full run were reduced to 33.87s on one run each in my MacBook which is like a 8 second difference from my guess in section 2.1 of the doc. 
+- Full suite metrics: the same 7 client tests still failed so nothing new broke
+
+In conclusion, we can confirm that the `MutexGuard` temp scope is what forced jobs to run one at a time.
