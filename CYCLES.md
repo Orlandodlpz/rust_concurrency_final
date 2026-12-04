@@ -179,6 +179,21 @@ To ensure this is what is causing the trouble I will create a test that will sen
 
 The test `budget_is_reserved_at_dispatch` was written in tests.rs. The test failed 3/3 times with the peak budget reaching to 240 on all 3 which aligns with my expectation, this means that the manager sends all 8 jobs because `free_cap` saw the full 100 units available.
 
-The test confirmed that the budget is being counted until on_start which is too late since the job is already sent.
+The test confirmed that the budget is not being counted until on_start which is too late since the job is already sent.
 
 **Implementation**
+
+The plan to fix the problem is to move the budget reservation from function `on_start` (process where worker starts a job) to `on_dispatch` (process where manager sends jobs to workers), that way the cost of each job is counted before the worker receives the job which aligns with guarantee 1 of CLIENT.md "*A dispatched job reserves one worker slot and its cost from the moment it is dispatched until it finishes.*". 
+
+For validation and confidence in the result I would re-run `budget_is_reserved_at_dispatch` three times, a full run, a full suite and the baseline comparison again.
+
+The results I got were the following:
+- The test passed 3/3 in 0.30s 3 batches of 100ms, so we can confirm that the problem is fixed and budget never exceeds 100.
+- In the full suite client failures went from 7 to 3
+- The full run results were as expected with 100/100 peak budget in 42.34s. So overall time of a single run went from 33s (over budget) to 42s.
+- I ran 4 baseline comparisons. Three of them passed with a runtimes of 38s - 41s for both baseline and solution runs and results were tied on each test.
+
+In conclusion, we moved the counting of the jobs from start to dispatch which fixed the overbudget problem. You may have also noticed that I mentioned that 3 of 4 baseline comparisons passed. The failed one is related to the following problem.
+
+### 2.3 
+
