@@ -221,6 +221,23 @@ I am expecting that only 1 of these 3 jobs completes. The 200ms gap makes this p
 
 I ran the test 3 times, it failed 3 out of the 3 times it was ran and on all 3 only completed 1 of 3 jobs. One interesting metric though was `time`. all three runs finished in 20ms which is right after finishing the first job, very far from the 200ms gap added in-between jobs. Different from the 1st baseline comparison this one fails everytime because of the 200ms gap guaranteeing that job 1 finishes first.
 
-Why does this happen? this is because after job 1, the queue gets completely freed up and every job that had arrived is done so `e` (queue empty) && `d` (every job that arrived so far is done) variables were true and it led to the manager to quit even if the producer still had 2 other jobs to send.
+Why does this happen? this is because after job 1, the queue gets completely freed up and every job that had arrived is done so in solution.rs `e` (queue empty) && `d` (every job that arrived so far is done) variables were true and it led to the manager to quit even if the producer still had 2 other jobs to send.
 
 **Implementation:**
+
+The plan is to remove variable `d` from the should_stop function, the manager then only stops when `e` && `z` are "True". This way it stops only when nothing is waiting and the producer has submitted every single job. This solution is one of the client's 5 guarantees. Before, `d` was true so every quiet gap would cause the manager to quit early.
+
+One of the Junior Dev's worry  is that without `d` the manager would hang forever at the end, but in all reality it does not causes that because when the producer finishes, the system sets `z` to true and it wakes the manager so it stops. Another option is to do `e` && `z` && `d` but it would only add up more time.
+
+Like in previous problems, once I implement the change I will re run the test `manager_keeps_running_through_quiet_pause`, run a full suite of all client tests which should pass the last 3 failing tests, a full run and the baseline comparison three times.
+
+After implementing the changes the results that I got were:
+
+- The test passed 3 out of 3 times in 0.43s/430ms, which is about 2 gaps and the job completions. Since the 1st job does not have a gap at the start.
+- For the full suite all 20 tests (17 client tests and three Claude added) passed and 0 failed.
+- In the full run all 1000 jobs took 40.74s, with a peak budget of 100/100.
+- In the baseline comparisons all 3 passed, but the baseline and solution runs are still tied in time.
+
+In conclusion, I took variable `d` out which was causing the early manager stoppage. All 3 main problems presented in the README.md have been completed and the manager fits exactly the client's guarantees. The solution and baseline metrics are still tied since I have not focused on improving the time to complete the jobs.
+
+### 2.4 Improving The Time

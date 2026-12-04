@@ -69,12 +69,15 @@ impl Solution {
         }
     }
 
-    // e = nothing waiting, z = producer is done.
-    // ALSO stop when every job that came in is finished. jobs come nonstop so that
-    // means we are done. this way it never gets stuck at the end!!
-    pub(crate) fn should_stop(c: &Counters, e: bool, z: bool) -> bool {
-        let d = c.completed > 0 && c.completed == c.arrived;
-        e && (z || d)
+    // e = nothing waiting, z = producer is done (has submitted every job).
+    // Stop only when both are true (CLIENT.md guarantee 5). The old extra
+    // condition "every job that arrived so far is finished" was also true
+    // during a quiet gap between arrivals, so the manager quit while the
+    // producer still had jobs to send. It does not hang at the end: when the
+    // producer finishes, the engine sets z and wakes the manager, and workers
+    // still finish every job already sent to the channel.
+    pub(crate) fn should_stop(_c: &Counters, e: bool, z: bool) -> bool {
+        e && z
     }
 
     // Every worker takes the next job from the shared channel and runs it.
