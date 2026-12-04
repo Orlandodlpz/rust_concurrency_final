@@ -143,7 +143,7 @@ So the worker basically held the key for the entire job while the other 7 were w
 
 *What is a `match`? A match checks a value against a list of patterns and runs the code for the first pattern that fits.*
 
-**Implementation**
+**Implementation:**
 
 The plan to implement this fix is to repalce while let with a normal loop that receives the job from inside the code block this way the `MutexGuard` is stored in a variable inside the code block and it is dropped at the end of the block. Simple terms: the lock is released before a job runs so other workers can take jobs.
 
@@ -156,3 +156,29 @@ What were the results?
 - Full suite metrics: the same 7 client tests still failed so nothing new broke
 
 In conclusion, we can confirm that the `MutexGuard` temp scope is what forced jobs to run one at a time.
+
+### 2.2 Budget Goes Over 100 Units
+
+When reading the README.md some of the people in the team raised up another error that "the budget goes over 100 when lots of jobs show up"
+
+After this, I went to the CLIENT.md to understand the client's guarantees. One of them says that "A dispatched job reserves one worker slot and its cost from the moment it is dispatched until it finishes". 
+
+When I was finishing Subcycle 2.1 the full run reported that the peak budget achieved was 205/100 which is wayyyy over the 100 unit budget that the client guaranteed. The baseline comparison also started failing on `peak_cpu <= CPU_BUDGET`. I would say that the problem is in how the budget is allocated into the workers. In the README.md it says that the budget is added when a worker start running a job, but it never says anything about until when the budget is allocated for those jobs, so the system is probably overloading itself since there isn't any point when the budget allocation stops.
+
+*Update*: Found that when a job finishes engine.rs:116 runs `cpu_reserved -= t.cpu_cost` which releases the cost per job from the budget.
+
+**Attempt**
+
+The answer to the problem ended up being in the flow of the manager-worker and when budget is being counted. 
+
+In solution.rs line 41 to 56, `on_dispatch` reserves the worker slot, but the budget is not counted until the worker gets the job. Which means that the manager just keep sending jobs because it thinks that the budget is free. 
+
+To ensure this is what is causing the trouble I will create a test that will send the workers 8 jobs at the same time, with each costing 30/100 units from the budget. this way we test specifically that budget does not go over 100. This should decide when the fix is implemented and when it is still wrong. I expect it to peak up to 240 = 8 jobs x 30 units. 
+
+**Consultation**
+
+The test `budget_is_reserved_at_dispatch` was written in tests.rs. The test failed 3/3 times with the peak budget reaching to 240 on all 3 which aligns with my expectation, this means that the manager sends all 8 jobs because `free_cap` saw the full 100 units available.
+
+The test confirmed that the budget is being counted until on_start which is too late since the job is already sent.
+
+**Implementation**

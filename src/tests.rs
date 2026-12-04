@@ -350,3 +350,22 @@ fn workers_run_jobs_in_parallel() {
         "at most {peak} job(s) ran at the same time, so the workers are not running in parallel"
     );
 }
+
+/// Subcycle 2.2, budget goes over 100: 8 jobs of cost 30 arrive at once. Only
+/// 3 fit in the budget together (90 of 100), so the manager must hold the rest
+/// back. CLIENT.md guarantee 1 says a job reserves its cost from the moment it
+/// is dispatched, so the peak reserved budget must never pass 100.
+#[test]
+fn budget_is_reserved_at_dispatch() {
+    let mut jobs = tasks(NUM_WORKERS as u32, 30);
+    for job in &mut jobs {
+        job.duration_ms = 100;
+    }
+    let result = run_tasks(jobs, Duration::ZERO);
+    assert_eq!(result.counters.completed, NUM_WORKERS);
+    let peak = result.counters.peak_cpu;
+    assert!(
+        peak <= CPU_BUDGET,
+        "peak reserved budget was {peak}, over the budget of {CPU_BUDGET}"
+    );
+}
