@@ -369,3 +369,17 @@ fn budget_is_reserved_at_dispatch() {
         "peak reserved budget was {peak}, over the budget of {CPU_BUDGET}"
     );
 }
+
+/// Subcycle 2.3, jobs stop after a quiet pause: 3 jobs of 20 ms arrive 200 ms
+/// apart, so each one finishes long before the next arrives. CLIENT.md
+/// guarantee 5 says the manager keeps running through quiet periods and stops
+/// only after the producer has submitted every job, so all 3 must complete.
+#[test]
+fn manager_keeps_running_through_quiet_pause() {
+    let result = run_tasks(tasks(3, 10), Duration::from_millis(200));
+    let completed = result.counters.completed;
+    assert_eq!(
+        completed, 3,
+        "only {completed} of 3 jobs completed, so the manager stopped during a quiet pause"
+    );
+}

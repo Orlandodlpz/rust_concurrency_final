@@ -195,5 +195,32 @@ The results I got were the following:
 
 In conclusion, we moved the counting of the jobs from start to dispatch which fixed the overbudget problem. You may have also noticed that I mentioned that 3 of 4 baseline comparisons passed. The failed one is related to the following problem.
 
-### 2.3 
+### 2.3 Jobs Stop After A Quiet Pause
 
+In README.md one of the team members mentioned that they felt that jobs would stop running if there is a quiet pause. The Junior Dev responded that he made the Job Manager to quit fast as soon as everything that arrived is done and the queue is empty because jobs kept coming nonstop anyway. 
+
+In CLIENT.md, the client states as one of its guarantees that "The manager keeps running through quiet periods. It stops only after the producer has submitted every job and no job is waiting."
+
+What I notice first based on this information is that something happens in the process where a producer submits a job. Its probably something along the lines that the jobs get stuck in that process while everything else just quits since the README.md mentions that it only takes into account when everything arrived is done and the queue is empty, but what about that remaining processes.
+
+Besides this in our experiments during problem 2.2 there was information on the data that backed up this complaint by the team members.
+- The 1st run of the baseline comparison stopped after 1 of 1000 jobs.
+- The remaining 3 client tests failing are all about gaps between arrivals which could also signal what is wrong with the jobs not being ran if there is a quiet pause.
+
+**Attempt:**
+
+I am gonna try to prove that the manager quits during a gap between arrivals even if the producer hasn't submitted every job. This is because I looked that the jobs aren't stuck in the producer, but they just have not gotten there because the producer sends them with random gaps.
+
+I found in solution.rs line 75 to 78 that we can see that the variable `d` is true during a gap so the manager stops. This differs from what is mentioned in the Client's guarantee -> allows stopping when the producer has submitted everything and nothing is waiting.
+
+The way to prove that the manager quits during a gap between arrivals is to make a test `manager_keeps_running_through_quiet_pause` that sends 3 jobs 200ms apart so that each job finishes before the next one arrives. It tests that all 3 can be completed.
+
+I am expecting that only 1 of these 3 jobs completes. The 200ms gap makes this possible since the gap is long enough. After the fix I would expect that all 3 complete and the test is passed.
+
+**Consultation:**
+
+I ran the test 3 times, it failed 3 out of the 3 times it was ran and on all 3 only completed 1 of 3 jobs. One interesting metric though was `time`. all three runs finished in 20ms which is right after finishing the first job, very far from the 200ms gap added in-between jobs. Different from the 1st baseline comparison this one fails everytime because of the 200ms gap guaranteeing that job 1 finishes first.
+
+Why does this happen? this is because after job 1, the queue gets completely freed up and every job that had arrived is done so `e` (queue empty) && `d` (every job that arrived so far is done) variables were true and it led to the manager to quit even if the producer still had 2 other jobs to send.
+
+**Implementation:**
