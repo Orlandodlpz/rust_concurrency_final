@@ -240,4 +240,37 @@ After implementing the changes the results that I got were:
 
 In conclusion, I took variable `d` out which was causing the early manager stoppage. All 3 main problems presented in the README.md have been completed and the manager fits exactly the client's guarantees. The solution and baseline metrics are still tied since I have not focused on improving the time to complete the jobs.
 
-### 2.4 Improving The Time
+### 2.4 Improving The Solution
+
+Now that I have addressed all of the team concerns, the most important thing remains which is what I was asked to do in the first place. To improve the time that it takes for 1000 jobs to run.
+
+As of now, even with all the fixes the Baseline and Solution policies are tied because the FIFO policy from the Junior Dev works the same way as the baseline. 
+
+Some things to take into account is that the client allows jobs to be stored in any data structure and return them in any order, the only requirement is that pop has to return a job that fits the budget and worker slot.
+
+There is also the WAIT lines I got in the 2.2 comparison output: "Manager: WAIT | 259 waiting, 3 free slots, 25 free budget", and the workload table in CLIENT.md that shows that `Io` jobs (about 70% of the total = 700 jobs) cost 10 and `Cpu` jobs (about 300 jobs) cost 35.
+
+I think that the fix is gonna be a policy to keep workers and budget busy. If `Io` jobs cost 10 and there is 700 of them I am pretty sure there is a way to organize them so that the budget counting is optimized and the solution policy is faster than the baseline. Time is probably being lost in how the FIFO queue is managing budgets and job structuring.
+
+**Attempt:**
+
+I am gonna replace the junior dev's FIFO queue into 2 separate queues, one for `Cpu` jobs and one for `Io` jobs. Putting as a priority `Cpu` jobs, `pop` will return a `Cpu` that fits, if it doesn't fit it returns an `Io` job that fits the budget. Otherwise it just waits for budget to free up. Why prioritize `Cpu` jobs? this way it keeps `Cpu` jobs from piling up at the end of the run where only 2 `Cpu` jobs can run at the same time due to budget.
+
+Pretty straightforward and related to how my guess that time was lost in how jobs were getting managed. In the FIFO queue implemented by the Junior Dev, the `Cpu` jobs are blocking the cheap `Io` jobs from running because the queue is just waiting until more budget is available to fit the `Cpu` job next in queue without taking into account that it may have 20 of budget available and 2 worker slots free that could take 2 `Io` jobs.
+
+Packing is also one of the things that I want to do. Basically packing the jobs so that I get to use the whole budget as much as possible an example is like putting 2 `Cpu` + 3 `Io` which equals exactly 100 of cost, which optimizes the process to complete jobs more efficiently. 
+
+The problem is in solution.rs lines 12 to 35. This is the solution policy which is what we give to the client. the `Solution` struct and its `push`, `pop` and `len` calls.
+
+I'll prove the hypothesis by writing another unit test `policy_skips_blocked_cpu_job_for_io_that_fits` that will push a `Cpu` job (cost = 35), then an `Io` job (cost = 10) and it calls `pop` with 3 free slots and 25 free budget so that `Io` jobs can take over.
+
+At the end, I will run the 3 Baseline comparisons to see if anything changed in the time.
+
+I expect the test to fail with the current FIFO queue and then pass after the change, then Solution to beat the Baseline metrics by a few percent, all 21 tests passing and peak budget up to 100.
+
+**Consultation:**
+
+After running the test, all 3 runs failed terminating at 0.00s with a `None` policy returned. The policy returning `None` means that the FIFO policy chose to wait, even if it had 25 budget and 3 worker slots free and an `Io` job was already in the queue. So the policy deliberately chose to wait until there was enough budget for the `Cpu` job. This confirms my hypothesis that the policy was managing jobs and budgets in a not efficient way.
+
+**Implementation:**
+

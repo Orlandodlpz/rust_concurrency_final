@@ -383,3 +383,34 @@ fn manager_keeps_running_through_quiet_pause() {
         "only {completed} of 3 jobs completed, so the manager stopped during a quiet pause"
     );
 }
+
+/// Subcycle 2.4, beat Baseline: a Cpu job (cost 35) waits at the front and an
+/// Io job (cost 10) behind it. With 3 free slots and 25 free budget the Cpu
+/// job does not fit but the Io job does, so the policy should dispatch the Io
+/// job instead of leaving the budget idle (no head-of-line blocking).
+#[test]
+fn policy_skips_blocked_cpu_job_for_io_that_fits() {
+    let job = |id, kind, cpu_cost| WaitingTask {
+        task: Task {
+            id,
+            kind,
+            duration_ms: 100,
+            cpu_cost,
+        },
+        arrived_at: Duration::ZERO,
+    };
+    let mut policy = Solution::default();
+    policy.push(job(1, TaskKind::Cpu, 35));
+    policy.push(job(2, TaskKind::Io, 10));
+    let free = Capacity {
+        slots: 3,
+        budget: 25,
+    };
+    let picked = policy.pop(free, Duration::ZERO).map(|j| j.task.id);
+    assert_eq!(
+        picked,
+        Some(2),
+        "the Io job fits in 25 free budget but the policy returned {picked:?}"
+    );
+    assert_eq!(policy.len(), 1);
+}
