@@ -385,9 +385,10 @@ fn manager_keeps_running_through_quiet_pause() {
 }
 
 /// Subcycle 2.4, beat Baseline: a Cpu job (cost 35) waits at the front and an
-/// Io job (cost 10) behind it. With 3 free slots and 25 free budget the Cpu
-/// job does not fit but the Io job does, so the policy should dispatch the Io
-/// job instead of leaving the budget idle (no head-of-line blocking).
+/// Io job (cost 10) behind it. 2 Cpu jobs are already running (70 of 100
+/// budget, 2 of 8 slots), so 30 budget is free: the Cpu job does not fit but
+/// the Io job does, so the policy should dispatch the Io job instead of
+/// leaving the budget idle (no head-of-line blocking).
 #[test]
 fn policy_skips_blocked_cpu_job_for_io_that_fits() {
     let job = |id, kind, cpu_cost| WaitingTask {
@@ -403,14 +404,45 @@ fn policy_skips_blocked_cpu_job_for_io_that_fits() {
     policy.push(job(1, TaskKind::Cpu, 35));
     policy.push(job(2, TaskKind::Io, 10));
     let free = Capacity {
-        slots: 3,
-        budget: 25,
+        slots: 6,
+        budget: 30,
     };
     let picked = policy.pop(free, Duration::ZERO).map(|j| j.task.id);
     assert_eq!(
         picked,
         Some(2),
-        "the Io job fits in 25 free budget but the policy returned {picked:?}"
+        "the Io job fits in 30 free budget but the policy returned {picked:?}"
     );
     assert_eq!(policy.len(), 1);
+}
+
+/// Subcycle 2.4, Cpu jobs pile up at the end: 1 Cpu and 5 Io jobs are running
+/// (85 of 100 budget, 6 of 8 slots), and both a Cpu and an Io job wait. If the
+/// policy keeps refilling every small gap with Io, a second Cpu job never fits
+/// and Cpu jobs run 2 at a time at the end of the run. The policy should hold
+/// the Io job so the running Io jobs can free room for a second Cpu job.
+#[test]
+fn policy_holds_io_so_a_second_cpu_job_can_start() {
+    let job = |id, kind, cpu_cost| WaitingTask {
+        task: Task {
+            id,
+            kind,
+            duration_ms: 100,
+            cpu_cost,
+        },
+        arrived_at: Duration::ZERO,
+    };
+    let mut policy = Solution::default();
+    policy.push(job(1, TaskKind::Cpu, 35));
+    policy.push(job(2, TaskKind::Io, 10));
+    let free = Capacity {
+        slots: 2,
+        budget: 15,
+    };
+    let picked = policy.pop(free, Duration::ZERO).map(|j| j.task.id);
+    assert_eq!(
+        picked, None,
+        "with 1 Cpu running and a Cpu job waiting, the policy filled the gap with {picked:?}"
+    );
+    assert_eq!(policy.len(), 2);
 }

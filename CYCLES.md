@@ -274,3 +274,35 @@ After running the test, all 3 runs failed terminating at 0.00s with a `None` pol
 
 **Implementation:**
 
+Right now, Baseline and Solution comparisons runs are tied (loss/win % per run: +0.01%, +0%, -0.13%). With the queue changes pop returns the oldest dated `Cpu` job if it fits, if it doesn't then `Io` will follow, if not either then it just waits for budget to free up.
+
+After implementing the change I will re run the unit test 3 times, the full suite, one full run and the Baseline comparison 3 times.
+
+The results I got after adding the change were:
+
+- The unit tests passed 3 out of 3 times compared to the 3/3 failed from before.
+- In the full suite all 21 tests passed
+- The full run took 40s with peak budget 100/100 and the mean wait time dropped from 10s to 5.4s
+- In the Baseline comparisons, Solution run 1 and 2 improved time by +7.49% and +7.20%, but the third one had a loss of -5.01%. 
+
+Why did Baseline comparison run 3 failed in beating the Baseline policy? `Io` jobs kept refilling every small time gap in the policy so the second `Cpu` job was never able to fit and The last 6 jobs out of the 1000 were `Cpu` Jobs (35 cost). The last 6 seconds of the 3rd run ran at 70% budget, staying at 2 `Cpu` jobs at a time.
+
+I saw already that the last change improved the time that jobs took to complete but on the last Baseline comp run I found that the Solution policy ran slower than the baseline.
+
+The plan now is to make a change that while a `Cpu` job is waiting and fewer than 2 `Cpu` jobs are running, and an `Io` job only goes if it leaves free space for a 2nd `Cpu` job to be sent. Otherwise the policy will just wait until the a 2nd `Cpu` job can be sent (wait for budget to free up 35 and a worker slot). 
+
+With this change I expect that waiting will not cause a stall in the run, because it never waits with nothing running (100 budget available).
+
+I am doing a failing test `policy_holds_io_so_a_second_cpu_job_can_start` to be able to test whether the policy works correctly. The test is testing 1 `Cpu` + 5 `Io` jobs running with a `Cpu` and an `Io` is waiting. Once the change is done the test should expect the policy to wait until there is enough space for a 2nd `Cpu` job. 
+
+Once the change is implemented, same as previous problems, I will re run both policy tests (failing & unit test), the full test suite, the full run and the 3 Baseline comparisons.
+
+I implemented the change and ran the aforementioned items. The results that I got were:
+
+- The failing test passed 3 out of 3 runs, when before it failed 3/3 because `Io` jobs were filling the gap between `Cpu` jobs.
+- I had to update the policy test, the 1st policy test failed after this change, because the old numbers (3 worker slots, 25 budget) meant that 1 `Cpu` was running, this number changed to the new partition 8 worker slots (6 free) and 30 of budget. It now passes all three runs so we good. 
+- The full suite (22 tests) passed
+- The full run ended in 38.61s with a peak budget of 100, 96.5% budget use (btw run 3 from previous change/fix had 82.3%).
+- For the Baseline comparisons, I got a mean of +6.76% of time saved in the Solution runs + no losses which compared to the last comparison I saved time on all three. Time metric of the 3rd run was less clean because my mac went to sleep during the run, but the results still showed that the Solution policy is better in time.
+
+In conclusion, I was able to identify how to improve the time of our Solution policy runs and solve it with 2 changes. Change 1 was the removal of the FIFO queue to two queues one for `Cpu` jobs and one for `Io` jobs, but let `Cpu` jobs pile up at the end which caused the 3rd run of the Baseline comparison to end in a loss of time. Then, change 2 was holding `Io` jobs until enough budget was available so that a 2nd `Cpu` job can get in. Budget use also went from 88% to 95% which is a great improvement if we are trying to maximize our efficiency. 

@@ -4,33 +4,77 @@ use std::time::Duration;
 
 use crate::client::policy::{Capacity, Policy, WaitingTask};
 use crate::client::recording::{Counters, TaskRecord};
-use crate::client::workload::{NUM_WORKERS, Task};
+use crate::client::workload::{CPU_BUDGET, NUM_WORKERS, Task, TaskKind};
 use crate::engine::Pool;
 
-// my job manager!! first come first served, like the line at the store.
-// whoever came first goes first and nobody cuts. thats the fairest so its the best
+// Dispatch policy: Cpu first, fill with Io.
+//
+// The old single FIFO queue waited whenever the front job did not fit, even
+// when a cheaper job behind it did (head-of-line blocking): a Cpu job (cost
+// 35) at the front with 25 free budget left Io jobs (cost 10) waiting and the
+// budget idle. Budget is the bottleneck here, so idle budget makes the run
+// longer.
+//
+// Two queues, one per kind, each oldest first. pop gives the oldest Cpu job
+// if it fits, so expensive jobs take budget as soon as it frees up and do not
+// pile up at the end of the run (only 2 fit at once). Otherwise it fills the
+// leftover budget with the oldest Io job. 2 Cpu + 3 Io = exactly 100.
+//
+// Cpu-first alone was not enough: Io jobs refilled every small gap, so the
+// run settled at 1 Cpu + 6 Io, a waiting Cpu job never found 35 free, and Cpu
+// jobs piled up at the end, running 2 at a time at about 70% budget (one of
+// three comparison runs was 5% slower than Baseline). So while a Cpu job is
+// waiting and fewer than 2 Cpu jobs run, an Io job only goes if it still
+// leaves room (a slot and 35 budget) for the next Cpu job. Otherwise the
+// policy waits a moment for running Io jobs to finish. It never waits with
+// nothing running: then all 100 budget is free and the Cpu job fits.
+//
+// pop only looks at the two fronts, so it stays quick while the manager holds
+// the lock.
+// Job costs are fixed by the client (CLIENT.md workload table).
+const IO_COST: u32 = 10;
+const CPU_COST: u32 = 35;
+
+// How many Cpu jobs are running, worked out from the free capacity: every
+// used slot costs at least IO_COST, and each Cpu job adds CPU_COST - IO_COST
+// on top. Example: 6 slots and 85 budget used -> (85 - 60) / 25 = 1 Cpu job.
+fn running_cpu_jobs(f: Capacity) -> u32 {
+    let used_slots = (NUM_WORKERS - f.slots) as u32;
+    let used_budget = CPU_BUDGET - f.budget;
+    used_budget.saturating_sub(IO_COST * used_slots) / (CPU_COST - IO_COST)
+}
+
 #[derive(Default)]
 pub(crate) struct Solution {
-    q: VecDeque<WaitingTask>,
+    cpu: VecDeque<WaitingTask>,
+    io: VecDeque<WaitingTask>,
 }
 
 impl Policy for Solution {
     fn push(&mut self, j: WaitingTask) {
-        self.q.push_back(j); // new jobs go to the back of the line
+        match j.task.kind {
+            TaskKind::Cpu => self.cpu.push_back(j),
+            TaskKind::Io => self.io.push_back(j),
+        }
     }
 
     fn pop(&mut self, f: Capacity, _t: Duration) -> Option<WaitingTask> {
-        if self.q.is_empty() {
-            return None;
+        if self.cpu.front().is_some_and(|j| f.fits(j)) {
+            return self.cpu.pop_front();
         }
-        if f.fits(&self.q[0]) {
-            return self.q.pop_front();
+        if self.io.front().is_some_and(|j| f.fits(j)) {
+            let cpu_waiting = !self.cpu.is_empty();
+            let no_room_after = f.slots < 2 || f.budget < IO_COST + CPU_COST;
+            if cpu_waiting && running_cpu_jobs(f) < 2 && no_room_after {
+                return None; // hold: let a second Cpu job get in
+            }
+            return self.io.pop_front();
         }
-        None // front job doesnt fit so everybody waits. NO CUTTING
+        None
     }
 
     fn len(&self) -> usize {
-        self.q.len()
+        self.cpu.len() + self.io.len()
     }
 }
 
