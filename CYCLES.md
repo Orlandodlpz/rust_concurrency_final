@@ -332,6 +332,28 @@ I also liked his small examples for the bugs, like three 35-unit jobs adding up 
 
 **Luis' Feedback To Me:**
 
-
+Great job overall your project flows very well and I was able to pick up on effective insights and I liked how you tested each idea before fixing it: a guess, a failing test, the fix, then running everything 3 times. Your small lock program in 2.1.3 was a really clear way to show the bug, and I appreciated that you were honest when results got worse, like the slowdown to 42 s after the budget fix and the 5% loss in your first policy, and that you explained why. Finding the Cpu-only tail at the end and fixing it by holding room for a second Cpu job was a smart catch. A few things to fix however that I noticed. The budget-use numbers don't match (96.5% in your results, but 95% in the conclusion). Run 3 should be redone or find a way to get it to align better . A couple of sentences are unclear: "(previous) line 83" (name the function instead), and why e && z && d "would add more time". Say "tests I added" rather than "three Claude added", or state clearly that Claude helped. There are also a few typos ("ginish", "repalce", "would have take", "did had"), and the Discourse section is still empty.  One idea to go faster: your policy always aims for 2 Cpu jobs. When mostly IO jobs are waiting, that limits how many IO jobs can run, so switching between 1 and 2  CPU  jobs based on how much of each kind is waiting could push your +6.76% closer to +9%.
 
 ## 4. Reflection
+
+I have been working on this project for almost a week now, since monday and the things I have learned along the way whether its problem-solving, good way to do tests, how to think more like a software engineer and search for answers in the correct way.
+
+Looking back at my Perplexity step 0. Back then, I did not understand a lot about the assignment. Things like threads, workers, jobs and how everything worked were things that I knew about very little or I didn't at all. Now, I feel like I have a good knowledgeable level about the problems from the assignment, about figuring out how a system that I have never seen works, and about how Rust works internally.
+
+I also liked trying to make a hypothesis on each problem on (before any fix/changes) how the problem and fix/change was gonna be from a first read. In problem 2.2 my hypothesis ended up being wrong, but then my hypothesis from subcycle 2.4 was right. I think that trying to figure out a problem on your own is the best thing to do at the start since you test your problem solving and technical knowledge even if you end up being wrong or right it teaches you something.
+
+I was able to learn more Rust syntax as well as improve my knowledge on concurrency problems such as MutexGuard and RAII, temporary scopes in conditions and new ways to solve the problem.
+
+The process I wanted to follow was first doing a test to test my hypothesis, then implementing a fix, re run all base runs and metrics (Baseline comp., full runs, full suite, etc.). One of the times it actually caught something that helped me to improve time on completing jobs, right after change 1 of 2.4 I ran baseline comparisons to test for time between Solution and Baseline policies and a run scored -5.01% which helped me determine and implement the 2nd change.
+
+I think I also learned to not trust everything that there is in the documents and to investigate further into the problem or issue reported. One example is the README.md sentence that assured that the budget mathematically cannot ever pass 100.
+
+One problem I found really confusing was the first one ("Only one worker seems to run"). I took the longest in this one because I continued getting stuck one step after another, because nothing that I was implementing was working. The solution ended up depending on one single line in solution.rs that was hiding 7 of the 8 workers.
+
+Reflecting on my talk with my peers, Angela also got about -5% in her one run of the Baseline comparisons when trying to beat the baseline results, Luis also reached almost the same policy by reasoning instead of testing (which I did).
+
+I did rely on Claude for the code part of this project to help me write code and tests to prove my different hypotheses.
+
+I think that if I had more time to look at the assignment I would keep trying to look at how to optimize the job completion and sending processes.
+
+Overall, I like the project, I am not lying when I say that it took me a whole week. It was really challenging to figure stuff out but when I did I felt accomplished. I feel like this Final required me to finally employ my SWE process thinking and it also showed me many of the things that I was able to learn during the timeframe from Monday to Today.
